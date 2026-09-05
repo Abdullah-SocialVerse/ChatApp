@@ -336,15 +336,26 @@ function renderPost(post) {
   const el = document.createElement('div');
   el.className = 'post-card';
 
-  const time = new Date(post.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const time = new Date(post.createdAt).toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
   const commentsHtml = post.comments
     .map(c => `<div class="post-comment"><b>${escapeHtml(c.authorUsername)}</b> ${escapeHtml(c.text)}</div>`)
     .join('');
+
+  const deleteButton = post.authorId === currentUser.id
+    ? `<button class="delete-post-btn" onclick="deletePost('${post.id}')">Delete</button>`
+    : '';
 
   el.innerHTML = `
     <div class="post-header">
       <span class="post-author" onclick="viewProfile('${post.authorId}')">${escapeHtml(post.authorUsername)}</span>
       <span class="post-time">${time}</span>
+      ${deleteButton}
     </div>
     <img class="post-image" src="${post.imageUrl}" alt="">
     <div class="post-actions">
@@ -358,16 +369,21 @@ function renderPost(post) {
       <input type="text" placeholder="Add a comment..." onkeypress="if(event.key==='Enter') submitComment('${post.id}', this)">
     </div>
   `;
+
   return el;
 }
 
 async function toggleLike(postId, btnEl) {
-  const res = await fetch(`/api/posts/${postId}/like`, { method: 'POST', headers: authHeaders() });
+  const res = await fetch(`/api/posts/${postId}/like`, {
+    method: 'POST',
+    headers: authHeaders()
+  });
+
   const data = await res.json();
+
   btnEl.classList.toggle('liked', data.likedByMe);
   btnEl.innerHTML = `${data.likedByMe ? 'Liked' : 'Like'} (<span class="like-count">${data.likeCount}</span>)`;
-}
-
+}  
 async function submitComment(postId, inputEl) {
   const text = inputEl.value.trim();
   if (!text) return;
@@ -385,6 +401,22 @@ async function submitComment(postId, inputEl) {
   div.innerHTML = `<b>${escapeHtml(comment.authorUsername)}</b> ${escapeHtml(comment.text)}`;
   commentsContainer.appendChild(div);
   inputEl.value = '';
+}async function deletePost(postId) {
+  if (!confirm('Are you sure you want to delete this post?')) return;
+
+  const res = await fetch(`/api/posts/${postId}`, {
+    method: 'DELETE',
+    headers: authHeaders()
+  });
+
+  const data = await res.json();
+
+  if (!res.ok) {
+    alert(data.error || 'Could not delete post');
+    return;
+  }
+
+  loadFeed();
 }
 
 function previewPostImage() {
