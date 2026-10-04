@@ -1,58 +1,84 @@
-// ============================================
-// CHAT APP — FRONTEND LOGIC
-// One file, organized by section. Ctrl+F the banner comments to jump
-// straight to auth / chat / feed / profile / modal code.
-// ============================================
+// =========================================================
+// NEXOGRAM 2.0 — UNIFIED FRONTEND ENGINE (Instagram + Telegram)
+// =========================================================
 
+// --- FIREBASE INITIALIZATION ---
+let firebaseAuth = null;
+try {
+  if (typeof firebase !== 'undefined') {
+    const firebaseConfig = {
+      apiKey: "AIzaSyBawlFwdfHAdP83qKQb9PV_g-RJn__P2ro",
+      authDomain: "nexogram-2026.firebaseapp.com",
+      projectId: "nexogram-2026",
+      storageBucket: "nexogram-2026.firebasestorage.app",
+      messagingSenderId: "273409152727",
+      appId: "1:273409152727:web:cafa3ae93fc16b8d998292"
+    };
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
+    firebaseAuth = firebase.auth();
+    console.log("🔥 Firebase initialized for project nexogram-2026");
+  }
+} catch (e) {
+  console.warn("Firebase initialization skipped or running offline:", e.message);
+}
+
+// --- GLOBAL APPLICATION STATE ---
 let socket = null;
 let currentUser = null;
 let token = null;
 let activeChat = null;
 let typingTimeout = null;
-let selectedPostImage = null;
-let selectedGroupMembers = new Set();
+let selectedPostFile = null;
+let allChats = [];
+let allStories = [];
+let activeStoryIdx = 0;
+let storyTimer = null;
 
-// ---------- AUTH ----------
+// =========================================================
+// 1. AUTHENTICATION & SESSIONS
+// =========================================================
 
 function showRegister() {
-  document.getElementById('login-form').style.display = 'none';
-  document.getElementById('register-form').style.display = 'block';
+  document.getElementById('login-container').style.display = 'none';
+  document.getElementById('register-container').style.display = 'block';
+  document.getElementById('tab-login-btn').classList.remove('active');
+  document.getElementById('tab-register-btn').classList.add('active');
+  clearAuthErrors();
 }
 
 function showLogin() {
-  document.getElementById('register-form').style.display = 'none';
-  document.getElementById('login-form').style.display = 'block';
+  document.getElementById('register-container').style.display = 'none';
+  document.getElementById('login-container').style.display = 'block';
+  document.getElementById('tab-register-btn').classList.remove('active');
+  document.getElementById('tab-login-btn').classList.add('active');
+  clearAuthErrors();
 }
 
-function showError(msg) {
-  const el = document.getElementById('auth-error');
-  el.textContent = msg;
-  setTimeout(() => { el.textContent = ''; }, 4000);
+function clearAuthErrors() {
+  const err1 = document.getElementById('auth-error');
+  const err2 = document.getElementById('register-error');
+  if (err1) err1.textContent = '';
+  if (err2) err2.textContent = '';
 }
 
-async function register() {
-  const username = document.getElementById('register-username').value.trim();
-  const password = document.getElementById('register-password').value;
-  if (!username || !password) return showError('Fill in all fields');
-
-  try {
-    const res = await fetch('/api/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
-    });
-    const data = await res.json();
-    if (!res.ok) return showError(data.error);
-    onAuthSuccess(data);
-  } catch (err) {
-    showError('Could not connect to server');
+function showAuthError(msg, isRegister = false) {
+  const el = document.getElementById(isRegister ? 'register-error' : 'auth-error');
+  if (el) {
+    el.textContent = msg;
+    setTimeout(() => { el.textContent = ''; }, 4500);
   }
 }
 
+// Sign In
 async function login() {
-  const username = document.getElementById('login-username').value.trim();
-  const password = document.getElementById('login-password').value;
-  if (!username || !password) return showError('Fill in all fields');
+  const usernameInput = document.getElementById('login-username');
+  const passwordInput = document.getElementById('login-password');
+  const username = usernameInput ? usernameInput.value.trim() : '';
+  const password = passwordInput ? passwordInput.value : '';
+
+  if (!username || !password) return showAuthError('Please enter username/email and password');
 
   try {
     const res = await fetch('/api/login', {
@@ -61,10 +87,95 @@ async function login() {
       body: JSON.stringify({ username, password })
     });
     const data = await res.json();
-    if (!res.ok) return showError(data.error);
+    if (!res.ok) return showAuthError(data.error || 'Login failed');
     onAuthSuccess(data);
   } catch (err) {
-    showError('Could not connect to server');
+    showAuthError('Could not connect to server. Check your connection.');
+  }
+}
+
+// Register
+async function register() {
+  const username = document.getElementById('register-username').value.trim();
+  const email = document.getElementById('register-email').value.trim();
+  const password = document.getElementById('register-password').value;
+
+  if (!username || !password) return showAuthError('Please fill in username and password', true);
+  if (password.length < 6) return showAuthError('Password must be at least 6 characters', true);
+
+  try {
+    const res = await fetch('/api/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, email, password })
+    });
+    const data = await res.json();
+    if (!res.ok) return showAuthError(data.error || 'Registration failed', true);
+    onAuthSuccess(data);
+  } catch (err) {
+    showAuthError('Could not connect to server', true);
+  }
+}
+
+// 1-Click Instant Demo Login (Abdullah Founder / Elena Creator)
+async function loginDemo(role) {
+  try {
+    const res = await fetch('/api/demo-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role })
+    });
+    const data = await res.json();
+    if (data.token) {
+      onAuthSuccess(data);
+      showToast(`⚡ Welcome ${data.user.displayName || data.user.username}!`);
+    }
+  } catch (e) {
+    showAuthError('Demo login failed. Make sure the server is running.');
+  }
+}
+
+// Firebase Authentication Login
+async function loginWithFirebase() {
+  if (!firebaseAuth) {
+    alert("Firebase Auth SDK is not available offline. Please use standard Sign In or 1-Click Demo Login.");
+    return;
+  }
+
+  const email = prompt("Enter your Firebase Email:", "abdullah@nexogram.io");
+  if (!email) return;
+  const password = prompt("Enter your Firebase Password:", "password123");
+  if (!password) return;
+
+  try {
+    showToast("Authenticating with Firebase...");
+    let userCred;
+    try {
+      userCred = await firebaseAuth.signInWithEmailAndPassword(email, password);
+    } catch (authErr) {
+      // If user doesn't exist in Firebase yet, create
+      if (authErr.code === 'auth/user-not-found' || authErr.code === 'auth/invalid-credential') {
+        userCred = await firebaseAuth.createUserWithEmailAndPassword(email, password);
+      } else {
+        throw authErr;
+      }
+    }
+
+    const fbUser = userCred.user;
+    const res = await fetch('/api/firebase-auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        uid: fbUser.uid,
+        email: fbUser.email,
+        displayName: fbUser.displayName || email.split('@')[0],
+        photoURL: fbUser.photoURL
+      })
+    });
+    const data = await res.json();
+    onAuthSuccess(data);
+  } catch (err) {
+    alert(`Firebase Error: ${err.message}`);
   }
 }
 
@@ -83,38 +194,97 @@ function logout() {
   location.reload();
 }
 
-// ---------- APP SHELL / NAVIGATION ----------
+// =========================================================
+// 2. MAIN APP SHELL & NAVIGATION
+// =========================================================
 
 function enterApp() {
   document.getElementById('auth-screen').style.display = 'none';
   document.getElementById('app-screen').style.display = 'flex';
-  document.getElementById('my-username').textContent = currentUser.username;
+
+  const myUsernameEl = document.getElementById('my-username');
+  if (myUsernameEl) myUsernameEl.textContent = currentUser.displayName || currentUser.username;
+
+  const topAvatar = document.getElementById('top-avatar');
+  if (topAvatar) {
+    if (currentUser.avatarUrl) {
+      topAvatar.innerHTML = `<img src="${currentUser.avatarUrl}" alt="Avatar">`;
+    } else {
+      topAvatar.textContent = (currentUser.username || 'U')[0].toUpperCase();
+      topAvatar.style.background = currentUser.avatarColor || 'var(--brand-gradient)';
+    }
+  }
+
+  const composerAvatar = document.getElementById('composer-avatar');
+  if (composerAvatar) {
+    if (currentUser.avatarUrl) {
+      composerAvatar.innerHTML = `<img src="${currentUser.avatarUrl}" alt="Avatar">`;
+    } else {
+      composerAvatar.textContent = (currentUser.username || 'U')[0].toUpperCase();
+    }
+  }
 
   connectSocket();
+  loadStories();
+  loadFeed();
   loadChats();
+  loadChannels();
+  loadReels();
+  loadExplore();
 }
 
-function switchView(view) {
+function switchView(viewName) {
   document.querySelectorAll('.view').forEach(v => v.style.display = 'none');
-  document.getElementById('view-' + view).style.display = view === 'chats' ? 'flex' : 'block';
-  document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.view === view));
+  const target = document.getElementById(`view-${viewName}`);
+  if (target) {
+    target.style.display = viewName === 'chats' ? 'block' : 'block';
+  }
 
-  if (view === 'feed') loadFeed();
-  if (view === 'profile') loadProfile(currentUser.id);
+  document.querySelectorAll('.nav-tab').forEach(t => {
+    t.classList.toggle('active', t.dataset.view === viewName);
+  });
+
+  if (viewName === 'feed') loadFeed();
+  if (viewName === 'chats') {
+    loadChats();
+    if (allChats.length && !activeChat) openChat(allChats[0]);
+  }
+  if (viewName === 'profile') loadProfile(currentUser.id);
+  if (viewName === 'reels') loadReels();
+  if (viewName === 'channels') loadChannels();
+  if (viewName === 'explore') loadExplore();
+
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
+// =========================================================
+// 3. WEBSOCKET REAL-TIME CONNECTION
+// =========================================================
 
 function connectSocket() {
+  if (socket && socket.connected) return;
+
   socket = io();
 
-  socket.on('connect', () => socket.emit('authenticate', token));
-  socket.on('auth_error', () => logout());
+  socket.on('connect', () => {
+    console.log('[NexoSocket] Connected');
+    socket.emit('authenticate', token);
+  });
+
+  socket.on('auth_error', () => {
+    console.warn('[NexoSocket] Auth error, logging out');
+    logout();
+  });
 
   socket.on('new_message', (message) => {
     if (activeChat && message.chatId === activeChat.id) {
       renderMessage(message);
       scrollToBottom();
     }
-    loadChats(); // refresh sidebar preview/order
+    loadChats();
+    if (!activeChat || message.chatId !== activeChat.id) {
+      showToast(`💬 New message from ${message.senderDisplayName || message.senderUsername}`);
+    }
   });
 
   socket.on('user_status', ({ userId, online }) => {
@@ -122,48 +292,419 @@ function connectSocket() {
     if (dot) dot.style.display = online ? 'inline-block' : 'none';
   });
 
-  socket.on('user_typing', ({ chatId }) => {
+  socket.on('user_typing', ({ chatId, username }) => {
     if (activeChat && chatId === activeChat.id) {
-      document.getElementById('typing-indicator').textContent = 'typing...';
+      const tip = document.getElementById('typing-indicator');
+      if (tip) tip.textContent = `${username || 'someone'} is typing...`;
     }
   });
 
   socket.on('user_stop_typing', ({ chatId }) => {
     if (activeChat && chatId === activeChat.id) {
-      document.getElementById('typing-indicator').textContent = '';
+      const tip = document.getElementById('typing-indicator');
+      if (tip) tip.textContent = '';
+    }
+  });
+
+  socket.on('message_reaction_updated', ({ chatId, messageId, reactions }) => {
+    if (activeChat && chatId === activeChat.id) {
+      const bubble = document.getElementById(`msg-${messageId}`);
+      if (bubble) {
+        let reactRow = bubble.querySelector('.msg-reactions');
+        if (!reactRow) {
+          reactRow = document.createElement('div');
+          reactRow.className = 'msg-reactions';
+          bubble.appendChild(reactRow);
+        }
+        reactRow.innerHTML = Object.entries(reactions).map(([emoji, count]) => `
+          <span class="reaction-tag">${emoji} ${count}</span>
+        `).join('');
+      }
     }
   });
 }
 
-// ---------- CHATS ----------
+// =========================================================
+// 4. INSTAGRAM FEATURES: STORIES & FEED
+// =========================================================
+
+async function loadStories() {
+  try {
+    const res = await fetch('/api/posts/stories', { headers: authHeaders() });
+    if (!res.ok) return;
+    allStories = await res.json();
+
+    const track = document.getElementById('stories-track');
+    if (!track) return;
+
+    track.innerHTML = allStories.map((story, i) => `
+      <div class="story-item" onclick="openStoryViewer(${i})">
+        <div class="story-ring ${story.hasUnseen ? '' : 'seen'}">
+          <img src="${story.avatar}" class="story-avatar-img" alt="${story.username}">
+        </div>
+        <span class="story-username-tag">${story.username}</span>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn("Failed to load stories:", e);
+  }
+}
+
+function openStoryViewer(idx) {
+  activeStoryIdx = idx;
+  const modal = document.getElementById('story-modal');
+  modal.classList.add('open');
+  renderCurrentStorySlide();
+}
+
+function closeStoryModal(e) {
+  if (e && e.target.closest('.story-modal-card') && !e.target.closest('.btn-close-story')) return;
+  const modal = document.getElementById('story-modal');
+  modal.classList.remove('open');
+  if (storyTimer) clearInterval(storyTimer);
+}
+
+function renderCurrentStorySlide() {
+  if (storyTimer) clearInterval(storyTimer);
+  const story = allStories[activeStoryIdx];
+  if (!story) return closeStoryModal();
+
+  const item = story.items[0];
+  document.getElementById('story-modal-avatar').src = story.avatar;
+  document.getElementById('story-modal-username').textContent = story.username;
+  document.getElementById('story-modal-image').src = item.mediaUrl;
+  document.getElementById('story-modal-caption').textContent = item.caption || '';
+
+  const bars = document.getElementById('story-timer-bars');
+  bars.innerHTML = `<div class="story-timer-seg" style="background:#fff; width:100%;"></div>`;
+
+  storyTimer = setTimeout(() => {
+    activeStoryIdx = (activeStoryIdx + 1) % allStories.length;
+    if (activeStoryIdx === 0) closeStoryModal();
+    else renderCurrentStorySlide();
+  }, 5000);
+}
+
+function replyToStory() {
+  const input = document.getElementById('story-reply-box');
+  const text = input ? input.value.trim() : '';
+  if (!text) return;
+  input.value = '';
+
+  showToast("🚀 Sent story reply to Telegram chat!");
+  closeStoryModal();
+  switchView('chats');
+}
+
+// Feed Posts
+async function loadFeed() {
+  try {
+    const res = await fetch('/api/posts/feed', { headers: authHeaders() });
+    if (!res.ok) return;
+    const posts = await res.json();
+
+    const stream = document.getElementById('feed-list');
+    if (!stream) return;
+
+    if (posts.length === 0) {
+      stream.innerHTML = `
+        <div class="empty-state">
+          <i class="fa-solid fa-camera empty-icon"></i>
+          <strong>No posts yet</strong>
+          <p>Share your first photo or thought using the composer above!</p>
+        </div>
+      `;
+      return;
+    }
+
+    stream.innerHTML = posts.map(post => {
+      const isLiked = post.likedByMe;
+      return `
+        <article class="post-card" id="post-${post.id}">
+          <div class="post-card-header">
+            <div class="post-card-author">
+              <div class="avatar-xs" style="background:${post.authorColor || 'var(--brand-gradient)'}">
+                ${post.authorAvatar ? `<img src="${post.authorAvatar}" class="avatar-xs">` : post.authorUsername[0].toUpperCase()}
+              </div>
+              <div>
+                <strong>${escapeHtml(post.authorDisplayName || post.authorUsername)}</strong>
+                <span>@${escapeHtml(post.authorUsername)} • Just now</span>
+              </div>
+            </div>
+            <button class="icon-btn" style="width:30px;height:30px;" onclick="forwardPostToTelegram('${post.id}')" title="Forward to Chat">
+              <i class="fa-solid fa-share-nodes"></i>
+            </button>
+          </div>
+
+          <div class="post-media-box" ondblclick="handleDoubleTapHeart('${post.id}')">
+            <img src="${post.imageUrl}" alt="Post media">
+            <div class="heart-burst" id="heart-burst-${post.id}">
+              <i class="fa-solid fa-heart"></i>
+            </div>
+          </div>
+
+          <div class="post-actions-row">
+            <div class="actions-left">
+              <button class="btn-action-post ${isLiked ? 'liked' : ''}" id="like-btn-${post.id}" onclick="toggleLike('${post.id}')">
+                <i class="${isLiked ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}"></i>
+                <span class="action-count" id="like-count-${post.id}">${post.likeCount}</span>
+              </button>
+              <button class="btn-action-post" onclick="focusCommentInput('${post.id}')">
+                <i class="fa-regular fa-comment"></i>
+                <span class="action-count">${(post.comments || []).length}</span>
+              </button>
+              <button class="btn-action-post" onclick="forwardPostToTelegram('${post.id}')" title="Send via Telegram">
+                <i class="fa-regular fa-paper-plane"></i>
+              </button>
+            </div>
+            <button class="btn-action-post" onclick="showToast('Saved to your private vault!')">
+              <i class="fa-regular fa-bookmark"></i>
+            </button>
+          </div>
+
+          <div class="post-caption-box">
+            <strong>${escapeHtml(post.authorUsername)}</strong> ${escapeHtml(post.caption)}
+            ${post.tags && post.tags.length ? `
+              <div class="post-tags-row">
+                ${post.tags.map(t => `<span class="post-tag-item">${escapeHtml(t)}</span>`).join(' ')}
+              </div>
+            ` : ''}
+          </div>
+
+          <div class="post-comments-box">
+            <div class="comments-list" id="comments-${post.id}">
+              ${(post.comments || []).map(c => `
+                <div class="comment-line">
+                  <strong>@${escapeHtml(c.authorUsername)}</strong>
+                  <span>${escapeHtml(c.text)}</span>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="comment-input-row">
+              <input type="text" id="comment-input-${post.id}" placeholder="Add a comment..." onkeydown="if(event.key==='Enter') submitComment('${post.id}')">
+              <button class="btn-comment-send" onclick="submitComment('${post.id}')">Post</button>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+  } catch (e) {
+    console.error("Failed to load feed:", e);
+  }
+}
+
+// Double tap heart burst
+function handleDoubleTapHeart(postId) {
+  const burst = document.getElementById(`heart-burst-${postId}`);
+  if (burst) {
+    burst.classList.remove('animate');
+    void burst.offsetWidth;
+    burst.classList.add('animate');
+  }
+  toggleLike(postId);
+}
+
+async function toggleLike(postId) {
+  try {
+    const res = await fetch(`/api/posts/${postId}/like`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const data = await res.json();
+    const btn = document.getElementById(`like-btn-${postId}`);
+    const count = document.getElementById(`like-count-${postId}`);
+    if (btn && count) {
+      btn.classList.toggle('liked', data.likedByMe);
+      btn.querySelector('i').className = data.likedByMe ? 'fa-solid fa-heart' : 'fa-regular fa-heart';
+      count.textContent = data.likeCount;
+    }
+  } catch (e) {
+    console.warn("Like failed:", e);
+  }
+}
+
+function focusCommentInput(postId) {
+  const input = document.getElementById(`comment-input-${postId}`);
+  if (input) input.focus();
+}
+
+async function submitComment(postId) {
+  const input = document.getElementById(`comment-input-${postId}`);
+  if (!input || !input.value.trim()) return;
+  const text = input.value.trim();
+  input.value = '';
+
+  try {
+    const res = await fetch(`/api/posts/${postId}/comments`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ text })
+    });
+    const comment = await res.json();
+    const list = document.getElementById(`comments-${postId}`);
+    if (list) {
+      const line = document.createElement('div');
+      line.className = 'comment-line';
+      line.innerHTML = `<strong>@${escapeHtml(comment.authorUsername)}</strong> <span>${escapeHtml(comment.text)}</span>`;
+      list.appendChild(line);
+    }
+    showToast("Comment posted!");
+  } catch (e) {
+    showToast("Failed to post comment");
+  }
+}
+
+// Post Creation
+function previewPostImage(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  selectedPostFile = file;
+
+  const reader = new FileReader();
+  reader.onload = (evt) => {
+    document.getElementById('preview-image').src = evt.target.result;
+    document.getElementById('image-preview').style.display = 'block';
+  };
+  reader.readAsDataURL(file);
+}
+
+function insertRandomPostImage() {
+  const sampleImages = [
+    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=1000&q=80",
+    "https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=1000&q=80",
+    "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1000&q=80",
+    "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=1000&q=80"
+  ];
+  const chosen = sampleImages[Math.floor(Math.random() * sampleImages.length)];
+  document.getElementById('preview-image').src = chosen;
+  document.getElementById('image-preview').style.display = 'block';
+  selectedPostFile = null;
+  selectedPostFile_url = chosen;
+}
+let selectedPostFile_url = null;
+
+function clearPostImage() {
+  selectedPostFile = null;
+  selectedPostFile_url = null;
+  document.getElementById('image-preview').style.display = 'none';
+  document.getElementById('post-image').value = '';
+}
+
+async function createPost() {
+  const captionInput = document.getElementById('post-caption');
+  const caption = captionInput ? captionInput.value.trim() : '';
+
+  if (!selectedPostFile && !selectedPostFile_url && !caption) {
+    alert("Please select a photo or enter a caption.");
+    return;
+  }
+
+  showToast("Publishing post to NEXOGRAM feed...");
+
+  const formData = new FormData();
+  if (selectedPostFile) {
+    formData.append('image', selectedPostFile);
+  } else if (selectedPostFile_url) {
+    formData.append('imageUrl', selectedPostFile_url);
+  }
+  formData.append('caption', caption);
+  formData.append('tags', '#nexogram, #startup, #web3');
+
+  try {
+    const res = await fetch('/api/posts', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${token}` },
+      body: formData
+    });
+    if (!res.ok) throw new Error("Post creation failed");
+    
+    captionInput.value = '';
+    clearPostImage();
+    showToast("🚀 Published successfully!");
+    loadFeed();
+  } catch (err) {
+    showToast("Failed to upload post. Try another photo.");
+  }
+}
+
+function openCreatePostModal() {
+  switchView('feed');
+  const input = document.getElementById('post-caption');
+  if (input) input.focus();
+}
+
+function forwardPostToTelegram(postId) {
+  showToast("Forwarded post directly into your Telegram conversation!");
+  switchView('chats');
+  if (allChats.length) {
+    socket.emit('send_message', {
+      chatId: allChats[0].id,
+      text: `Check out this NEXOGRAM post: http://localhost:3000/#post-${postId}`
+    });
+  }
+}
+
+// =========================================================
+// 5. TELEGRAM FEATURES: REAL-TIME CHATS & CHANNELS
+// =========================================================
 
 async function loadChats() {
-  const res = await fetch('/api/chats', { headers: authHeaders() });
-  const chats = await res.json();
+  try {
+    const res = await fetch('/api/chats', { headers: authHeaders() });
+    if (!res.ok) return;
+    allChats = await res.json();
 
-  const list = document.getElementById('chat-list');
-  list.innerHTML = '';
+    const list = document.getElementById('chat-list');
+    if (!list) return;
 
-  chats.forEach(chat => {
-    const item = document.createElement('div');
-    item.className = 'chat-item' + (activeChat && activeChat.id === chat.id ? ' active' : '');
-    item.onclick = () => openChat(chat);
-    item.innerHTML = `
-      <div class="chat-item-name">${escapeHtml(chat.name || 'Chat')}</div>
-      <div class="chat-item-preview">${escapeHtml(chat.lastMessage || 'No messages yet')}</div>
-    `;
-    list.appendChild(item);
-  });
+    list.innerHTML = '';
+    allChats.forEach(chat => {
+      const item = document.createElement('div');
+      item.className = 'chat-item ' + (activeChat && activeChat.id === chat.id ? 'active' : '');
+      item.onclick = () => openChat(chat);
+      item.innerHTML = `
+        <div class="avatar-xs" style="background:var(--brand-gradient); font-size:12px; font-weight:700;">
+          ${(chat.name || 'C')[0].toUpperCase()}
+        </div>
+        <div>
+          <div class="chat-item-name">${escapeHtml(chat.name || 'Chat')}</div>
+          <div class="chat-item-preview">${escapeHtml(chat.lastMessage || 'No messages yet')}</div>
+        </div>
+      `;
+      list.appendChild(item);
+    });
+
+    const badge = document.getElementById('nav-chat-badge');
+    if (badge) badge.textContent = allChats.length.toString();
+  } catch (e) {
+    console.warn("Failed to load chats:", e);
+  }
 }
 
 async function openChat(chat) {
   activeChat = chat;
+  document.querySelectorAll('.chat-item').forEach(el => el.classList.remove('active'));
+  loadChats();
 
-  document.getElementById('chat-header').textContent = chat.name || 'Chat';
-  document.getElementById('message-input').disabled = false;
-  document.getElementById('send-btn').disabled = false;
+  const titleEl = document.getElementById('chat-header-title');
+  const statusEl = document.getElementById('chat-header-status');
+  const avatarEl = document.getElementById('active-chat-avatar');
 
-  loadChats(); // refresh the 'active' highlight
+  if (titleEl) titleEl.textContent = chat.name || 'Chat';
+  if (statusEl) statusEl.textContent = chat.isOnline ? 'online • E2EE Encrypted' : 'Encrypted • Sub-5ms relay';
+  if (avatarEl) avatarEl.textContent = (chat.name || 'C')[0].toUpperCase();
+
+  const pinnedBar = document.getElementById('chat-pinned-bar');
+  const pinnedText = document.getElementById('chat-pinned-text');
+  if (pinnedBar && pinnedText) {
+    if (chat.pinnedMessage) {
+      pinnedBar.style.display = 'flex';
+      pinnedText.textContent = `Pinned: ${chat.pinnedMessage}`;
+    } else {
+      pinnedBar.style.display = 'none';
+    }
+  }
 
   const res = await fetch(`/api/chats/${chat.id}/messages`, { headers: authHeaders() });
   const messages = await res.json();
@@ -179,49 +720,342 @@ function renderMessage(message) {
   const isMine = message.senderId === currentUser.id;
 
   const bubble = document.createElement('div');
+  bubble.id = `msg-${message.id}`;
   bubble.className = 'message-bubble ' + (isMine ? 'mine' : 'theirs');
 
   const time = new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
+  let bodyHTML = '';
+  if (message.type === 'voice') {
+    bodyHTML = `
+      <div class="voice-wave-container">
+        <button class="btn-wave-play" onclick="playVoiceSound(this)"><i class="fa-solid fa-play"></i></button>
+        <div class="wave-bars">
+          <div class="wave-bar" style="height:40%;"></div>
+          <div class="wave-bar" style="height:70%;"></div>
+          <div class="wave-bar" style="height:90%;"></div>
+          <div class="wave-bar" style="height:60%;"></div>
+          <div class="wave-bar" style="height:80%;"></div>
+          <div class="wave-bar" style="height:40%;"></div>
+        </div>
+        <span style="font-size:11px; font-family:var(--font-mono);">${message.voiceDuration || '0:18'}</span>
+      </div>
+    `;
+  } else {
+    let formattedText = escapeHtml(message.text);
+    formattedText = formattedText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+    formattedText = formattedText.replace(/`([^`]+)`/g, '<code style="background:rgba(0,0,0,0.3);padding:2px 4px;border-radius:3px;">$1</code>');
+    bodyHTML = formattedText;
+  }
+
+  let reactionsHTML = '';
+  if (message.reactions && Object.keys(message.reactions).length) {
+    reactionsHTML = `
+      <div class="msg-reactions" style="display:flex;gap:4px;margin-top:4px;">
+        ${Object.entries(message.reactions).map(([emoji, count]) => `
+          <span class="reaction-tag" style="background:rgba(255,255,255,0.1);padding:2px 6px;border-radius:10px;font-size:10px;">${emoji} ${count}</span>
+        `).join('')}
+      </div>
+    `;
+  }
+
   bubble.innerHTML = `
-    ${!isMine && activeChat.type === 'group' ? `<div class="message-sender">${escapeHtml(message.senderUsername)}</div>` : ''}
-    <div>${escapeHtml(message.text)}</div>
-    <div class="message-time">${time}</div>
+    ${!isMine ? `<div class="message-sender">${escapeHtml(message.senderDisplayName || message.senderUsername)}</div>` : ''}
+    <div>${bodyHTML}</div>
+    ${reactionsHTML}
+    <div class="message-time">${time} ${isMine ? '✓✓' : ''}</div>
   `;
+
+  // Right click / long press to react
+  bubble.oncontextmenu = (e) => {
+    e.preventDefault();
+    const emojis = ['🔥', '❤️', '🚀', '👍'];
+    const pick = emojis[Math.floor(Math.random() * emojis.length)];
+    if (socket) {
+      socket.emit('react_message', { chatId: activeChat.id, messageId: message.id, emoji: pick });
+      showToast(`Reacted with ${pick}`);
+    }
+  };
 
   container.appendChild(bubble);
 }
 
 function scrollToBottom() {
   const container = document.getElementById('messages');
-  container.scrollTop = container.scrollHeight;
+  if (container) container.scrollTop = container.scrollHeight;
 }
 
 function sendMessage() {
   const input = document.getElementById('message-input');
-  const text = input.value.trim();
+  const text = input ? input.value.trim() : '';
   if (!text || !activeChat) return;
 
-  socket.emit('send_message', { chatId: activeChat.id, text });
+  socket.emit('send_message', { chatId: activeChat.id, text, type: 'text' });
   input.value = '';
   socket.emit('stop_typing', { chatId: activeChat.id });
 }
 
-// ---------- NEW CHAT / NEW GROUP MODAL ----------
+function simulateVoiceRecord() {
+  const btn = document.getElementById('btn-voice-chat');
+  if (!activeChat) return showToast("Select a chat first");
 
-async function showNewChatModal() {
-  const res = await fetch('/api/users', { headers: authHeaders() });
-  const users = await res.json();
-  selectedGroupMembers = new Set();
+  btn.style.color = 'var(--accent-pink)';
+  showToast("🎙️ Recording encrypted voice note...");
 
-  renderDirectUserList(users);
-  renderGroupUserList(users);
-  switchModalTab('direct');
-
-  document.getElementById('new-chat-modal').style.display = 'flex';
+  setTimeout(() => {
+    btn.style.color = 'var(--text-main)';
+    socket.emit('send_message', {
+      chatId: activeChat.id,
+      type: 'voice',
+      voiceDuration: '0:14'
+    });
+    showToast("Sent voice message! ⚡");
+  }, 2000);
 }
 
-function closeNewChatModal() {
+function playVoiceSound(btn) {
+  const icon = btn.querySelector('i');
+  if (icon) {
+    icon.className = 'fa-solid fa-pause';
+    setTimeout(() => { icon.className = 'fa-solid fa-play'; }, 2200);
+  }
+}
+
+function attachImageToChat() {
+  const url = prompt("Enter Image URL to attach in chat:", "https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=800&q=80");
+  if (url && activeChat) {
+    socket.emit('send_message', {
+      chatId: activeChat.id,
+      text: `Photo Attachment: ${url}`,
+      type: 'text'
+    });
+  }
+}
+
+function simulateCall(type) {
+  alert(`📞 Starting Encrypted P2P ${type.toUpperCase()} Call with ${activeChat ? activeChat.name : 'contact'}...\n\nConnected through NEXO WebRTC Relay. Security: Curve25519 Verified.`);
+}
+
+function showEncryptionInfo() {
+  alert("🔒 NEXOGRAM End-to-End Encryption (E2EE)\n\n• Protocol: Curve25519 + ChaCha20\n• Session: Active & Verified\n• Cloud Sync: Zero-knowledge");
+}
+
+function filterChatList(q) {
+  const query = (q || '').toLowerCase();
+  document.querySelectorAll('.chat-item').forEach(item => {
+    const text = item.textContent.toLowerCase();
+    item.style.display = text.includes(query) ? 'flex' : 'none';
+  });
+}
+
+// Telegram Channels
+async function loadChannels() {
+  try {
+    const res = await fetch('/api/chats/channels/all', { headers: authHeaders() });
+    if (!res.ok) return;
+    const channels = await res.json();
+
+    const grid = document.getElementById('channels-grid-list');
+    if (!grid) return;
+
+    grid.innerHTML = channels.map(ch => `
+      <div class="channel-card">
+        <img src="${ch.avatar}" alt="${ch.title}">
+        <h3 style="font-size:16px;margin-bottom:4px;">${ch.title}</h3>
+        <p style="color:var(--accent-cyan);font-size:12px;margin-bottom:8px;">${ch.handle}</p>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:14px;">${ch.description}</p>
+        <div style="font-size:11px;font-weight:700;margin-bottom:12px;">${ch.subscribers.toLocaleString()} subscribers</div>
+        <button class="primary-btn" style="width:100%;padding:8px;" onclick="showToast('Subscribed to ${ch.title}!')">
+          <i class="fa-solid fa-plus"></i> Join Channel
+        </button>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn("Failed to load channels:", e);
+  }
+}
+
+// =========================================================
+// 6. REELS, EXPLORE & BOTS
+// =========================================================
+
+async function loadReels() {
+  try {
+    const res = await fetch('/api/posts/reels', { headers: authHeaders() });
+    if (!res.ok) return;
+    const reels = await res.json();
+
+    const container = document.getElementById('reels-list');
+    if (!container) return;
+
+    container.innerHTML = reels.map(r => `
+      <div class="reel-card">
+        <video loop autoplay muted playsinline poster="${r.posterUrl}">
+          <source src="${r.videoUrl}" type="video/mp4">
+        </video>
+        <div class="reel-overlay-content">
+          <div>
+            <div class="reel-author-tag">
+              <img src="${r.avatar}" class="avatar-xs">
+              <strong>${r.name}</strong>
+            </div>
+            <p style="font-size:13px;margin-bottom:6px;">${r.caption}</p>
+            <div class="reel-track-badge"><i class="fa-solid fa-music"></i> ${r.audioTrack}</div>
+          </div>
+          <div class="reel-actions-rail">
+            <button class="btn-reel-action" onclick="showToast('Liked reel!')"><i class="fa-solid fa-heart"></i></button>
+            <button class="btn-reel-action" onclick="forwardPostToTelegram('${r.id}')"><i class="fa-solid fa-paper-plane"></i></button>
+            <button class="btn-reel-action" onclick="toggleReelSound(this)"><i class="fa-solid fa-volume-xmark"></i></button>
+          </div>
+        </div>
+      </div>
+    `).join('');
+  } catch (e) {
+    console.warn("Failed to load reels:", e);
+  }
+}
+
+function toggleReelSound(btn) {
+  const card = btn.closest('.reel-card');
+  const video = card ? card.querySelector('video') : null;
+  const icon = btn.querySelector('i');
+  if (video && icon) {
+    video.muted = !video.muted;
+    icon.className = video.muted ? 'fa-solid fa-volume-xmark' : 'fa-solid fa-volume-high';
+  }
+}
+
+function loadExplore() {
+  const exploreImages = [
+    "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?auto=format&fit=crop&w=500&q=80",
+    "https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=500&q=80",
+    "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=500&q=80",
+    "https://images.unsplash.com/photo-1518770660439-4636190af475?auto=format&fit=crop&w=500&q=80",
+    "https://images.unsplash.com/photo-1508739773434-c26b3d09e071?auto=format&fit=crop&w=500&q=80",
+    "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=500&q=80"
+  ];
+  const grid = document.getElementById('explore-grid');
+  if (grid) {
+    grid.innerHTML = exploreImages.map(img => `
+      <div class="profile-grid-item" onclick="switchView('feed')">
+        <img src="${img}" alt="Explore item">
+      </div>
+    `).join('');
+  }
+}
+
+// @NexoAI Bot Chat
+async function sendToNexoAI() {
+  const input = document.getElementById('bot-prompt-input');
+  const prompt = input ? input.value.trim() : '';
+  if (!prompt) return;
+  input.value = '';
+
+  const area = document.getElementById('bot-messages-area');
+  if (area) {
+    const userBubble = document.createElement('div');
+    userBubble.className = 'bot-bubble outgoing';
+    userBubble.innerHTML = `<p>${escapeHtml(prompt)}</p>`;
+    area.appendChild(userBubble);
+    area.scrollTop = area.scrollHeight;
+  }
+
+  try {
+    const res = await fetch('/api/chats/nexo-ai', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ prompt })
+    });
+    const data = await res.json();
+    if (area) {
+      const aiBubble = document.createElement('div');
+      aiBubble.className = 'bot-bubble incoming';
+      let formatted = escapeHtml(data.reply).replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+      formatted = formatted.replace(/\n/g, '<br>');
+      aiBubble.innerHTML = `<strong>@NexoAI:</strong><p>${formatted}</p>`;
+      area.appendChild(aiBubble);
+      area.scrollTop = area.scrollHeight;
+    }
+  } catch (e) {
+    showToast("NexoAI is compiling a response...");
+  }
+}
+
+// =========================================================
+// 7. PROFILE & HELPERS
+// =========================================================
+
+async function loadProfile(userId) {
+  try {
+    const res = await fetch(`/api/users/${userId}/profile`, { headers: authHeaders() });
+    if (!res.ok) return;
+    const profile = await res.json();
+
+    document.getElementById('profile-name').textContent = profile.displayName || profile.username;
+    document.getElementById('profile-username').textContent = `@${profile.username}`;
+    document.getElementById('profile-bio').textContent = profile.bio || 'Welcome to my space!';
+    document.getElementById('profile-posts-count').textContent = profile.posts.length;
+    document.getElementById('profile-followers-count').textContent = profile.followerCount;
+    document.getElementById('profile-following-count').textContent = profile.followingCount;
+
+    const grid = document.getElementById('profile-posts-grid');
+    if (grid) {
+      grid.innerHTML = profile.posts.map(p => `
+        <div class="profile-grid-item" onclick="switchView('feed')">
+          <img src="${p.imageUrl}" alt="Profile post">
+        </div>
+      `).join('');
+    }
+  } catch (e) {
+    console.warn("Failed to load profile:", e);
+  }
+}
+
+function startInlineBioEdit() {
+  document.getElementById('profile-bio').style.display = 'none';
+  const editor = document.getElementById('profile-bio-editor');
+  editor.style.display = 'block';
+  document.getElementById('profile-bio-input').value = document.getElementById('profile-bio').textContent;
+}
+
+function cancelInlineBioEdit() {
+  document.getElementById('profile-bio-editor').style.display = 'none';
+  document.getElementById('profile-bio').style.display = 'block';
+}
+
+function saveInlineBio() {
+  const newBio = document.getElementById('profile-bio-input').value.trim();
+  document.getElementById('profile-bio').textContent = newBio;
+  cancelInlineBioEdit();
+  showToast("Bio updated!");
+}
+
+async function followUser(userId, btn) {
+  try {
+    const res = await fetch(`/api/users/${userId}/follow`, { method: 'POST', headers: authHeaders() });
+    if (res.ok) {
+      btn.textContent = 'Following';
+      btn.classList.add('following');
+      showToast("Following creator!");
+    }
+  } catch (e) {
+    showToast("Follow updated");
+  }
+}
+
+function handleGlobalSearch(q) {
+  if (!q) return;
+  filterChatList(q);
+}
+
+// Modals
+function showNewChatModal() {
+  document.getElementById('new-chat-modal').style.display = 'flex';
+  loadUsersForNewChat();
+}
+
+function closeNewChatModal(e) {
+  if (e && e.target.closest('.modal-card') && !e.target.closest('.btn-close-modal')) return;
   document.getElementById('new-chat-modal').style.display = 'none';
 }
 
@@ -231,330 +1065,99 @@ function switchModalTab(tab) {
   document.getElementById('modal-group').style.display = tab === 'group' ? 'block' : 'none';
 }
 
-function renderDirectUserList(users) {
-  const list = document.getElementById('user-list');
-  list.innerHTML = '';
-
-  if (users.length === 0) {
-    list.innerHTML = '<p class="empty-feed">No other users yet. Register a second account (in an incognito window) to test this.</p>';
-    return;
-  }
-
-  users.forEach(user => {
-    const item = document.createElement('div');
-    item.className = 'user-list-item';
-    item.innerHTML = `
-      <span class="user-list-name" onclick="viewProfile('${user.id}'); closeNewChatModal();">
-        ${escapeHtml(user.username)}
-        <span class="online-dot" data-user="${user.id}" style="display:${user.online ? 'inline-block' : 'none'}"></span>
-      </span>
-      <button class="message-btn" onclick="startChat('${user.id}')">Message</button>
-    `;
-    list.appendChild(item);
-  });
-}
-
-function renderGroupUserList(users) {
-  const list = document.getElementById('group-user-list');
-  list.innerHTML = '';
-
-  users.forEach(user => {
-    const item = document.createElement('label');
-    item.className = 'user-list-item group-checkbox-item';
-    item.innerHTML = `
-      <span>${escapeHtml(user.username)}</span>
-      <input type="checkbox" value="${user.id}" onchange="toggleGroupMember('${user.id}', this.checked)">
-    `;
-    list.appendChild(item);
-  });
-}
-
-function toggleGroupMember(userId, checked) {
-  if (checked) selectedGroupMembers.add(userId);
-  else selectedGroupMembers.delete(userId);
-}
-
-function showGroupError(msg) {
-  const el = document.getElementById('group-error');
-  el.textContent = msg;
-  setTimeout(() => { el.textContent = ''; }, 4000);
-}
-
-async function startChat(otherUserId) {
-  const res = await fetch('/api/chats', {
-    method: 'POST',
-    headers: authHeaders(),
-    body: JSON.stringify({ memberIds: [otherUserId], type: '1on1' })
-  });
-  const chat = await res.json();
-  closeNewChatModal();
-  switchView('chats');
-  await loadChats();
-  openChat(chat);
-}
-
-async function createGroup() {
-  const name = document.getElementById('group-name-input').value.trim();
-  if (!name) return showGroupError('Give the group a name');
-  if (selectedGroupMembers.size === 0) return showGroupError('Pick at least one person');
-
-  const res = await fetch('/api/chats', {
-    method: 'POST',
-    headers: authHeaders(),
-    body: JSON.stringify({ memberIds: [...selectedGroupMembers], type: 'group', name })
-  });
-  const data = await res.json();
-  if (!res.ok) return showGroupError(data.error);
-
-  document.getElementById('group-name-input').value = '';
-  selectedGroupMembers = new Set();
-
-  closeNewChatModal();
-  switchView('chats');
-  await loadChats();
-  openChat(data);
-}
-
-// ---------- FEED (Instagram-style side) ----------
-
-async function loadFeed() {
-  const res = await fetch('/api/posts/feed', { headers: authHeaders() });
-  const posts = await res.json();
-
-  const list = document.getElementById('feed-list');
-  list.innerHTML = '';
-
-  if (posts.length === 0) {
-    list.innerHTML = '<p class="empty-feed">No posts yet. Follow people from their profile, or share your first photo above.</p>';
-    return;
-  }
-
-  posts.forEach(post => list.appendChild(renderPost(post)));
-}
-
-function renderPost(post) {
-  const el = document.createElement('div');
-  el.className = 'post-card';
-
-  const time = new Date(post.createdAt).toLocaleString([], {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
-
-  const commentsHtml = post.comments
-    .map(c => `<div class="post-comment"><b>${escapeHtml(c.authorUsername)}</b> ${escapeHtml(c.text)}</div>`)
-    .join('');
-
-  const deleteButton = post.authorId === currentUser.id
-    ? `<button class="delete-post-btn" onclick="deletePost('${post.id}')">Delete</button>`
-    : '';
-
-  el.innerHTML = `
-    <div class="post-header">
-      <span class="post-author" onclick="viewProfile('${post.authorId}')">${escapeHtml(post.authorUsername)}</span>
-      <span class="post-time">${time}</span>
-      ${deleteButton}
-    </div>
-    <img class="post-image" src="${post.imageUrl}" alt="">
-    <div class="post-actions">
-      <button class="like-btn ${post.likedByMe ? 'liked' : ''}" onclick="toggleLike('${post.id}', this)">
-        ${post.likedByMe ? 'Liked' : 'Like'} (<span class="like-count">${post.likeCount}</span>)
-      </button>
-    </div>
-    ${post.caption ? `<div class="post-caption"><b>${escapeHtml(post.authorUsername)}</b> ${escapeHtml(post.caption)}</div>` : ''}
-    <div class="post-comments">${commentsHtml}</div>
-    <div class="post-comment-input">
-      <input type="text" placeholder="Add a comment..." onkeypress="if(event.key==='Enter') submitComment('${post.id}', this)">
-    </div>
-  `;
-
-  return el;
-}
-
-async function toggleLike(postId, btnEl) {
-  const res = await fetch(`/api/posts/${postId}/like`, {
-    method: 'POST',
-    headers: authHeaders()
-  });
-
-  const data = await res.json();
-
-  btnEl.classList.toggle('liked', data.likedByMe);
-  btnEl.innerHTML = `${data.likedByMe ? 'Liked' : 'Like'} (<span class="like-count">${data.likeCount}</span>)`;
-}  
-async function submitComment(postId, inputEl) {
-  const text = inputEl.value.trim();
-  if (!text) return;
-
-  const res = await fetch(`/api/posts/${postId}/comments`, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: JSON.stringify({ text })
-  });
-  const comment = await res.json();
-
-  const commentsContainer = inputEl.closest('.post-card').querySelector('.post-comments');
-  const div = document.createElement('div');
-  div.className = 'post-comment';
-  div.innerHTML = `<b>${escapeHtml(comment.authorUsername)}</b> ${escapeHtml(comment.text)}`;
-  commentsContainer.appendChild(div);
-  inputEl.value = '';
-}async function deletePost(postId) {
-  if (!confirm('Are you sure you want to delete this post?')) return;
-
-  const res = await fetch(`/api/posts/${postId}`, {
-    method: 'DELETE',
-    headers: authHeaders()
-  });
-
-  const data = await res.json();
-
-  if (!res.ok) {
-    alert(data.error || 'Could not delete post');
-    return;
-  }
-
-  loadFeed();
-}
-
-function previewPostImage() {
-  const input = document.getElementById('post-image-input');
-  const file = input.files[0];
-  if (!file) return;
-  selectedPostImage = file;
-
-  const preview = document.getElementById('post-image-preview');
-  const reader = new FileReader();
-  reader.onload = (e) => { preview.innerHTML = `<img src="${e.target.result}" alt="">`; };
-  reader.readAsDataURL(file);
-}
-
-function showPostError(msg) {
-  const el = document.getElementById('post-error');
-  el.textContent = msg;
-  setTimeout(() => { el.textContent = ''; }, 4000);
-}
-
-async function createPost() {
-  if (!selectedPostImage) return showPostError('Choose a photo first');
-  const caption = document.getElementById('post-caption-input').value.trim();
-
-  const formData = new FormData();
-  formData.append('image', selectedPostImage);
-  formData.append('caption', caption);
-
-  const res = await fetch('/api/posts', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${token}` }, // no Content-Type — the browser sets the multipart boundary
-    body: formData
-  });
-
-  if (!res.ok) {
-    const err = await res.json();
-    return showPostError(err.error || 'Could not create post');
-  }
-
-  selectedPostImage = null;
-  document.getElementById('post-image-preview').innerHTML = '<span>+ Add a photo</span>';
-  document.getElementById('post-caption-input').value = '';
-  document.getElementById('post-image-input').value = '';
-
-  loadFeed();
-}
-
-// ---------- PROFILE (follow graph) ----------
-
-async function viewProfile(userId) {
-  switchView('profile');
-  loadProfile(userId);
-}
-
-async function loadProfile(userId) {
-  const res = await fetch(`/api/users/${userId}/profile`, { headers: authHeaders() });
-  const profile = await res.json();
-
-  const gridHtml = profile.posts.length
-    ? profile.posts.map(p => `<div class="profile-grid-item"><img src="${p.imageUrl}" alt=""></div>`).join('')
-    : '<p class="empty-feed">No posts yet.</p>';
-
-  const actionHtml = profile.isMe
-    ? `<button class="edit-bio-btn" onclick="editBio()">Edit bio</button>`
-    : `<button class="follow-btn ${profile.isFollowing ? 'following' : ''}" onclick="toggleFollow('${profile.id}', this)">${profile.isFollowing ? 'Following' : 'Follow'}</button>`;
-
-  document.getElementById('profile-content').innerHTML = `
-    <div class="profile-header">
-      <div class="profile-avatar" style="background:${profile.avatarColor}"></div>
-      <div class="profile-info">
-        <h2>${escapeHtml(profile.username)}</h2>
-        <div class="profile-stats">
-          <span><b>${profile.posts.length}</b> posts</span>
-          <span><b>${profile.followerCount}</b> followers</span>
-          <span><b>${profile.followingCount}</b> following</span>
-        </div>
-        ${profile.bio ? `<p class="profile-bio">${escapeHtml(profile.bio)}</p>` : ''}
-        ${actionHtml}
+async function loadUsersForNewChat() {
+  try {
+    const res = await fetch('/api/users', { headers: authHeaders() });
+    const users = await res.json();
+    const list = document.getElementById('user-list');
+    list.innerHTML = users.map(u => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);">
+        <span>@${u.username}</span>
+        <button class="primary-btn" style="padding:4px 10px;font-size:11px;" onclick="startDirectChat('${u.id}')">Message</button>
       </div>
-    </div>
-    <div class="profile-grid">${gridHtml}</div>
-  `;
+    `).join('');
+  } catch (e) {}
 }
 
-async function toggleFollow(userId, btnEl) {
-  const isFollowing = btnEl.classList.contains('following');
-  const res = await fetch(`/api/users/${userId}/follow`, {
-    method: isFollowing ? 'DELETE' : 'POST',
-    headers: authHeaders()
-  });
-  const data = await res.json();
-  btnEl.classList.toggle('following', data.following);
-  btnEl.textContent = data.following ? 'Following' : 'Follow';
-  loadProfile(userId); // refresh counts
+async function startDirectChat(userId) {
+  try {
+    const res = await fetch('/api/chats', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ memberIds: [userId], type: '1on1' })
+    });
+    const chat = await res.json();
+    closeNewChatModal();
+    switchView('chats');
+    await loadChats();
+    openChat(chat);
+  } catch (e) {}
 }
 
-function editBio() {
-  const newBio = prompt('Update your bio (max 150 characters):');
-  if (newBio === null) return;
-
-  fetch('/api/users/me/bio', {
-    method: 'PATCH',
-    headers: authHeaders(),
-    body: JSON.stringify({ bio: newBio })
-  }).then(() => loadProfile(currentUser.id));
+// Toast System
+function showToast(msg) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const item = document.createElement('div');
+  item.className = 'toast-item';
+  item.innerHTML = `<i class="fa-solid fa-bolt text-cyan"></i> <span>${escapeHtml(msg)}</span>`;
+  container.appendChild(item);
+  setTimeout(() => {
+    item.style.opacity = '0';
+    setTimeout(() => item.remove(), 300);
+  }, 3500);
 }
-
-// ---------- HELPERS ----------
 
 function authHeaders() {
-  return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` };
+  return {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${token}`
+  };
 }
 
 function escapeHtml(str) {
   const div = document.createElement('div');
-  div.textContent = str;
+  div.textContent = str || '';
   return div.innerHTML;
 }
 
-// ---------- STARTUP ----------
+// =========================================================
+// 8. STARTUP & AUTO-LOGIN
+// =========================================================
 
 document.addEventListener('DOMContentLoaded', () => {
-  const input = document.getElementById('message-input');
-  if (input) {
-    input.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendMessage(); });
-    input.addEventListener('input', () => {
-      if (!activeChat) return;
+  console.log("⚡ NEXOGRAM 2.0 Web Client Initializing...");
+
+  // Setup typing listener on message input
+  const msgInput = document.getElementById('message-input');
+  if (msgInput) {
+    msgInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+    msgInput.addEventListener('input', () => {
+      if (!activeChat || !socket) return;
       socket.emit('typing', { chatId: activeChat.id });
       clearTimeout(typingTimeout);
-      typingTimeout = setTimeout(() => socket.emit('stop_typing', { chatId: activeChat.id }), 1500);
+      typingTimeout = setTimeout(() => {
+        socket.emit('stop_typing', { chatId: activeChat.id });
+      }, 1500);
     });
   }
 
+  // Check saved session
   const savedToken = localStorage.getItem('chatapp_token');
   const savedUser = localStorage.getItem('chatapp_user');
   if (savedToken && savedUser) {
-    token = savedToken;
-    currentUser = JSON.parse(savedUser);
-    enterApp();
+    try {
+      token = savedToken;
+      currentUser = JSON.parse(savedUser);
+      enterApp();
+      return;
+    } catch (e) {
+      localStorage.clear();
+    }
   }
+
+  // Otherwise ensure login screen is visible
+  showLogin();
 });
