@@ -12,5 +12,5 @@ ENV VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID
 ENV VITE_FIREBASE_APP_ID=$VITE_FIREBASE_APP_ID
 RUN bun install --frozen-lockfile && bun run build
 ENV NODE_ENV=production
-EXPOSE 3000
+EXPOSE 8080
 CMD ["bun", "run", "start"]
