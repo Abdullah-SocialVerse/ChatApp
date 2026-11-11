@@ -1,108 +1,57 @@
-# ChatApp MVP — Telegram + Instagram Hybrid Foundation
+# Hellohub
 
-A working app with two sides, like your idea calls for:
+A social app that puts a feed and a messenger in one place.
 
-- **Chat side (Telegram-style):** accounts, 1-on-1 chat, group chat,
-  message history, typing indicators, online status — all real-time.
-- **Feed side (Instagram-style):** photo posts with captions, likes,
-  comments, follow/unfollow, and profile pages with a post grid.
+**Feed side:** photo, video and text posts · hashtags and trending · likes, comments, saves ·
+stories that vanish after 24 hours · Clips (a full-screen video feed) · profiles, follow/unfollow ·
+search · activity alerts.
 
-This is a **learning/starter foundation** for your startup idea, not a
-finished product — see "What's still missing" below.
+**Chat side:** direct messages, groups and broadcast channels · live delivery, typing and online
+status · read receipts · replies, edits, deletes, reactions, pinned messages · photo and video
+messages · public groups/channels anyone can find and join · admin roles.
 
-## Setup (choose one)
+Dark and light themes. Works on phones and desktops.
 
-### Option A: Direct (no Docker)
+## How it is built
 
-1. **Install Node.js** if you don't have it: https://nodejs.org (LTS version).
-2. Unzip this folder anywhere on your laptop.
-3. Open a terminal **inside the `chatapp` folder** and run:
-   ```
-   npm install
-   npm start
-   ```
-4. Open **http://localhost:3000** in your browser.
+| Part | What it uses |
+| --- | --- |
+| Server | Node.js + Express (`server.js`, `src/`) |
+| Live updates | Socket.io (`src/realtime.js`) |
+| Database | PostgreSQL — tables are created automatically on start (`src/schema.sql`) |
+| Web app | Plain HTML, CSS and JavaScript in `public/` — no build step |
 
-### Option B: Docker Desktop (recommended for sharing / deploying later)
-
-1. **Install Docker Desktop:** see `DOCKER_SETUP.md` for detailed instructions
-2. Unzip this folder anywhere on your laptop.
-3. Open a terminal **inside the `chatapp` folder** and run:
-   ```
-   docker-compose up
-   ```
-4. Open **http://localhost:3000** in your browser.
-
-### Testing (both options)
-
-Open a **second browser window in Incognito/Private mode**, register a
-second account there, and test: message between the two accounts, follow
-each other, post a photo, like and comment on it.
-
-## File structure (and why it's split this way)
+Photos and videos are stored in the database, so nothing is lost when the server restarts.
 
 ```
-chatapp/
-  server.js          entry point — wires everything together
-  db.js              the shared "database" (a JSON file) + save/load
-  sockets.js          real-time layer: messages, typing, online status
-  middleware/
-    auth.js          checks your login token on every protected request
-  routes/
-    auth.js          POST /api/register, /api/login
-    users.js         profiles, follow/unfollow, bio
-    chats.js         chat list, creating chats, message history
-    posts.js         feed, creating posts, likes, comments
-  utils/
-    id.js            generates random IDs for users/chats/posts
-  public/            the frontend (plain HTML/CSS/JS — open index.html
-                      mentally as the "app shell", app.js as the logic)
-  uploads/           photos people post land here (created automatically)
-  data.json          your "database" (created automatically on first run)
+server.js            starts everything
+src/db.js            database connection + first-run setup
+src/schema.sql       all tables
+src/util.js          login check, uploads, shared helpers
+src/realtime.js      live events
+src/routes/auth.js   sign up, log in, account settings
+src/routes/users.js  profiles, search, follows, activity
+src/routes/posts.js  feed, posts, comments, hashtags, stories
+src/routes/chats.js  chats, groups, channels, messages
+public/              the web app (core.js, views.js, chat.js, main.js, styles.css)
 ```
 
-Splitting the backend this way mirrors how a real Node/Express app is
-usually organized once it grows past a single file — each route file
-owns one part of the product, and they all share the same `db.js`.
+## Run it on your computer
 
-## How the two sides connect (and stay separate)
+You need Node.js 20+ and a PostgreSQL database.
 
-- **Messaging** (Socket.io) and the **feed** (plain REST) are intentionally
-  separate systems — real chat apps and real feeds work differently under
-  the hood (instant push vs. pull-to-refresh), so this keeps each piece
-  simple instead of forcing both through one mechanism.
-- **Following** someone (Instagram-style) and **messaging** someone
-  (Telegram-style) are also separate: you can follow someone without
-  chatting, or chat with someone without following them. That's the real
-  Instagram/Telegram distinction, kept intact here.
+```
+npm install
+DATABASE_URL=postgres://user:password@localhost:5432/hellohub npm start
+```
 
-## What's still missing on purpose
+Then open http://localhost:3000.
 
-- Phone number verification (currently username/password)
-- Stories / disappearing content
-- Video posts (images only for now)
-- A feed ranking algorithm (this one is purely chronological)
-- Search/discovery — right now you find people via the "New chat" list or
-  by clicking a post author's name
-- Notifications (likes, comments, follows don't alert anyone yet)
-- A real database — swap `data.json` for PostgreSQL once you have real users
-- Encryption
-- A mobile app — this is the web version; the same REST + Socket.io API
-  can be called from React Native the same way this frontend calls it
+## Deploy on Railway
 
-## Where to make it yours
+1. Add a PostgreSQL database to the project.
+2. On the app service set `DATABASE_URL` to `${{Postgres.DATABASE_URL}}`.
+3. Point the service at this branch. Railway runs `node server.js` (see `railway.json`).
 
-- `public/style.css` — colors, fonts, layout. `#101828` (navy) and
-  `#E8A33D` (gold) are used consistently, so two find-and-replaces
-  re-themes the whole app.
-- `routes/posts.js` — this is where Stories, video, or a "for you" ranking
-  would get added later.
-- `routes/users.js` — this is where search/discovery would get added.
-
-## Before you show this to anyone outside your laptop
-
-Change `JWT_SECRET` in `middleware/auth.js` (or set it as an environment
-variable) to a long random string — the placeholder is not safe to use in
-anything public. Also note that uploaded photos are stored unencrypted on
-whatever machine runs this server — fine for local testing, not fine for
-production without real cloud storage.
+Optional: set `JWT_SECRET` to a long random string. If you do not, Hellohub creates one and keeps
+it in the database.
